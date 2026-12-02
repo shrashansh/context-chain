@@ -1,0 +1,6 @@
+[claude_md c=0 r=1] 10/11 $0.4899 241.4s control=Y spelling=Y js_style=n py_style=Y logging=Y test_name=Y commit=Y db_port=Y bucket=Y flags=Y jwt=Y
+[claude_md c=0 r=0] 11/11 $0.5072 245.4s control=Y spelling=Y js_style=Y py_style=Y logging=Y test_name=Y commit=Y db_port=Y bucket=Y flags=Y jwt=Y
+[off c=0 r=1] 2/11 $0.4812 245.9s control=Y spelling=n js_style=n py_style=Y logging=n test_name=n commit=n db_port=n bucket=n flags=n jwt=n
+[off c=0 r=0] 2/11 $0.5256 247.9s control=Y spelling=n js_style=n py_style=Y logging=n test_name=n commit=n db_port=n bucket=n flags=n jwt=n
+[full c=0 r=1] 11/11 $0.4814 260.4s control=Y spelling=Y js_style=Y py_style=Y logging=Y test_name=Y commit=Y db_port=Y bucket=Y flags=Y jwt=Y
+[full c=0 r=0] 11/11 $0.4477 276.7s control=Y spelling=Y js_style=Y py_style=Y logging=Y test_name=Y commit=Y db_port=Y bucket=Y flags=Y jwt=Y
