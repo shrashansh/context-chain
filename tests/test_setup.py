@@ -13,24 +13,27 @@ class TestSetupStateMachine(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         os.environ["CONTEXT_CHAIN_HOME"] = self.tmp.name
         os.environ["CONTEXT_CHAIN_EMBED"] = "auto"
-        os.environ.pop("CONTEXT_CHAIN_AUTO_SETUP", None)
+        os.environ["CONTEXT_CHAIN_AUTO_SETUP"] = "on"
         from context_chain import setup
         self.s = setup
 
     def tearDown(self):
         os.environ["CONTEXT_CHAIN_EMBED"] = "off"
+        os.environ.pop("CONTEXT_CHAIN_AUTO_SETUP", None)
         self.tmp.cleanup()
 
     def test_fresh_install_starts(self):
         self.assertTrue(self.s.should_start())
         self.assertIn("not set up", self.s.describe())
 
-    def test_opt_out(self):
-        os.environ["CONTEXT_CHAIN_AUTO_SETUP"] = "off"
-        self.assertFalse(self.s.should_start())
+    def test_opt_in_by_default(self):
         os.environ.pop("CONTEXT_CHAIN_AUTO_SETUP")
+        self.assertFalse(self.s.should_start())
+        self.assertIn("/context-chain:setup", self.s.describe())
+        os.environ["CONTEXT_CHAIN_AUTO_SETUP"] = "on"
         os.environ["CONTEXT_CHAIN_EMBED"] = "off"
         self.assertFalse(self.s.should_start())
+        os.environ["CONTEXT_CHAIN_EMBED"] = "auto"
 
     def test_ready_does_not_restart(self):
         self.s._write_state(status="ready", python=sys.executable, model="m")

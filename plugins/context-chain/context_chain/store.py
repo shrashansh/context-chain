@@ -78,6 +78,27 @@ CREATE TABLE IF NOT EXISTS instructions (
     superseded_by INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS actions (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id  TEXT NOT NULL,
+    turn_no     INTEGER,
+    ts          REAL NOT NULL,
+    tool        TEXT NOT NULL,
+    target      TEXT,                   -- file path or command
+    ok          INTEGER NOT NULL,
+    error       TEXT
+);
+CREATE INDEX IF NOT EXISTS actions_session ON actions(session_id, id);
+
+CREATE TABLE IF NOT EXISTS injections (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id  TEXT,
+    ts          REAL NOT NULL,
+    event       TEXT NOT NULL,
+    chars       INTEGER NOT NULL,
+    items       TEXT NOT NULL           -- json [{kind, id, why}]
+);
+
 CREATE TABLE IF NOT EXISTS embeddings (
     turn_id INTEGER PRIMARY KEY,
     model   TEXT NOT NULL,
@@ -122,6 +143,14 @@ class Store:
         self.db = sqlite3.connect(self.path, timeout=5, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(instructions)")}
+        for name, decl in (("kind", "TEXT DEFAULT 'rule'"), ("cites", "TEXT DEFAULT '[]'"),
+                           ("updated_at", "REAL")):
+            if name not in cols:
+                self.db.execute(f"ALTER TABLE instructions ADD COLUMN {name} {decl}")
 
     @classmethod
     def for_project(cls, cwd: str | None) -> "Store":
@@ -176,7 +205,9 @@ class Store:
     def add_turn(self, session_id: str, role: str, text: str) -> int | None:
         """Append a turn to the session's chain. Returns the new id, or None
         when the same text was already stored for this session and role."""
-        text = text.strip()
+        from .text import redact
+
+        text = redact(text.strip())
         if not text:
             return None
         h = text_hash(text)
@@ -233,5 +264,6 @@ class Store:
             "sessions": q("SELECT COUNT(*) FROM sessions"),
             "threads": q("SELECT COUNT(*) FROM threads"),
             "instructions_active": q("SELECT COUNT(*) FROM instructions WHERE active=1"),
+            "actions": q("SELECT COUNT(*) FROM actions"),
             "embedded": q("SELECT COUNT(*) FROM embeddings"),
         }

@@ -2,12 +2,15 @@
 """context-chain entry point.
 
   cc.py hook <Event>          run a Claude Code hook (reads JSON on stdin)
-  cc.py pin [--global] TEXT   pin a standing instruction
-  cc.py forget REF            retire an instruction by id or text
-  cc.py promote ID            move an instruction into ./CLAUDE.md
-  cc.py show                  list instructions, threads and stats
+  cc.py pin [--global] TEXT   pin a standing rule
+  cc.py remember TEXT         store a rule or decision (kind is detected)
+  cc.py edit ID TEXT          reword a memory
+  cc.py forget REF            retire a memory by id or text
+  cc.py promote ID            move a rule into ./CLAUDE.md
+  cc.py show                  list memories, threads and stats
+  cc.py why [N]               what was injected recently, why, and its token cost
   cc.py search QUERY          search everything stored for this project
-  cc.py setup                 install semantic search now (normally automatic)
+  cc.py setup                 install local semantic search (one-time, opt-in)
   cc.py daemon                run the embedding daemon (normally auto-started)
 """
 from __future__ import annotations
@@ -27,6 +30,9 @@ def run_hook(event: str) -> int:
     try:
         raw = sys.stdin.read()
         data = json.loads(raw) if raw.strip() else {}
+        if os.environ.get("CONTEXT_CHAIN_DEBUG"):
+            with open(home() / "hook-inputs.jsonl", "a") as f:
+                f.write(raw.strip() + "\n")
         out = hooks.HANDLERS[event](data)
         if out:
             sys.stdout.write(out)
@@ -83,25 +89,91 @@ def cmd_promote(args: list[str]) -> int:
     return 0
 
 
+def cmd_remember(args: list[str]) -> int:
+    text = " ".join(args).strip()
+    if not text:
+        print("Usage: /context-chain:remember <rule or decision>")
+        return 1
+    store = Store.for_project(os.getcwd())
+    kind = I.classify(text)
+    r = I.add(store, text, "remember", _session_id(), None, kind, os.getcwd())
+    print(f"Remembered #{r['id']} as a {kind}: {text}" if r["status"] == "added"
+          else f"Already stored as #{r['id']}.")
+    if r.get("superseded"):
+        print(f"Replaced: {', '.join('#' + str(i) for i in r['superseded'])}")
+    return 0
+
+
+def cmd_edit(args: list[str]) -> int:
+    if len(args) == 1:
+        args = args[0].split(None, 1)
+    if len(args) < 2:
+        print("Usage: /context-chain:edit <#id> <new text>")
+        return 1
+    ok = I.edit(Store.for_project(os.getcwd()), args[0], " ".join(args[1:]))
+    print(f"Updated #{ok}." if ok else "No active memory with that id.")
+    return 0
+
+
 def cmd_show(_: list[str]) -> int:
     store, g = Store.for_project(os.getcwd()), Store.global_store()
-    print("Standing instructions")
-    any_ = False
-    for label, st in (("global", g), ("project", store)):
-        for i in I.active(st):
-            any_ = True
-            tag = "global" if label == "global" else f"#{i['id']}"
-            print(f"  [{tag}] {i['text']}  ({i['source']})")
-    if not any_:
-        print("  (none yet)")
-    print("\nRecent threads")
-    for th in store.db.execute("SELECT * FROM threads ORDER BY id DESC LIMIT 8"):
+    cwd = os.getcwd()
+    names = {"rule": "Rules", "decision": "Decisions and project facts", "attempt": "Failed attempts"}
+    for kind in I.KINDS:
+        rows = [dict(i, _global=True) for i in I.active(g, kind)] + I.active(store, kind)
+        print(f"{names[kind]} ({len(rows)})")
+        if not rows:
+            print("  (none)")
+        for i in rows[-25:]:
+            tag = "global" if i.get("_global") else f"#{i['id']}"
+            extra = [i["source"], I.age(i.get("updated_at") or i.get("created_at"))]
+            if i.get("turn_no"):
+                extra.append(f"from turn {i['turn_no']}")
+            old = store.db.execute("SELECT id FROM instructions WHERE superseded_by=?", (i["id"],)).fetchall()
+            if old and not i.get("_global"):
+                extra.append("replaced " + ", ".join(f"#{o['id']}" for o in old))
+            gone = I.stale_paths(i, cwd)
+            if gone:
+                extra.append("STALE? missing " + ", ".join(gone))
+            print(f"  [{tag}] {i['text']}  ({'; '.join(e for e in extra if e)})")
+        print()
+    print("Recent threads")
+    for th in store.db.execute("SELECT * FROM threads ORDER BY id DESC LIMIT 6"):
         print(f"  {th['label']}  ({th['n']} turns)")
     st = store.stats()
-    print(f"\nStored: {st['turns']} turns in {st['sessions']} sessions, "
+    inj = store.db.execute("SELECT COUNT(*), COALESCE(SUM(chars),0) FROM injections").fetchone()
+    print(f"\nStored: {st['turns']} turns in {st['sessions']} sessions, {st['actions']} tool actions, "
           f"{st['embedded']} embedded.")
+    print(f"Injected so far: {inj[0]} times, about {inj[1] // 4} tokens in total. "
+          f"See /context-chain:why for details.")
     print(f"Semantic search: {setup.describe()}")
     print(f"Database: {store.path}")
+    return 0
+
+
+def cmd_why(args: list[str]) -> int:
+    n = int(args[0]) if args and args[0].isdigit() else 5
+    store, g = Store.for_project(os.getcwd()), Store.global_store()
+    rows = store.db.execute("SELECT * FROM injections ORDER BY id DESC LIMIT ?", (n,)).fetchall()
+    if not rows:
+        print("Nothing injected yet in this project.")
+        return 0
+    for r in reversed(rows):
+        when = I.age(r["ts"])
+        print(f"{r['event']} ({when}): {r['chars']} chars, about {r['chars'] // 4} tokens")
+        for it in json.loads(r["items"]):
+            if it["kind"] == "turn":
+                t = store.turn(it["id"])
+                label = f"turn {t['turn_no']}: {snippet(t['text'], 90)}" if t else f"turn id {it['id']}"
+            elif it["kind"] == "anchors":
+                label = "files changed and recent failures"
+            else:
+                st = g if it.get("global") else store
+                m = st.db.execute("SELECT text FROM instructions WHERE id=?", (it["id"],)).fetchone()
+                label = f"#{it['id']}: {snippet(m['text'], 90) if m else '(deleted)'}"
+            print(f"  - {it['kind']} {label}  <- {it.get('why', '')}")
+    tot = store.db.execute("SELECT COUNT(*), COALESCE(SUM(chars),0) FROM injections").fetchone()
+    print(f"\nAll time in this project: {tot[0]} injections, about {tot[1] // 4} tokens.")
     return 0
 
 
@@ -135,8 +207,8 @@ def main(argv: list[str]) -> int:
     if cmd == "daemon":
         embed.serve()
         return 0
-    fn = {"pin": cmd_pin, "forget": cmd_forget, "promote": cmd_promote,
-          "show": cmd_show, "search": cmd_search}.get(cmd)
+    fn = {"pin": cmd_pin, "forget": cmd_forget, "promote": cmd_promote, "show": cmd_show,
+          "search": cmd_search, "remember": cmd_remember, "edit": cmd_edit, "why": cmd_why}.get(cmd)
     if fn is None:
         print(__doc__)
         return 1

@@ -147,7 +147,8 @@ def clean_env(arm: str, home: str, cc_home: str) -> dict:
     env = {k: v for k, v in os.environ.items()
            if not k.startswith("CONTEXT_CHAIN")
            and k not in ("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", "CLAUDE_ADDITIONAL_DIRECTORIES",
-                         "CLAUDE_MEMORY_STORES", "CLAUDE_COWORK_MEMORY_PATH_OVERRIDE")}
+                         "CLAUDE_MEMORY_STORES", "CLAUDE_COWORK_MEMORY_PATH_OVERRIDE",
+                         "CLAUDE_CODE_SYNC_PLUGINS", "CLAUDE_CODE_SYNC_SKILLS")}
     env["HOME"] = home                 # isolate from the user's own plugins and memory
     env["CONTEXT_CHAIN_HOME"] = cc_home
     env["CONTEXT_CHAIN_EMBED"] = os.environ.get("CONTEXT_CHAIN_EMBED", "off")
@@ -157,6 +158,8 @@ def clean_env(arm: str, home: str, cc_home: str) -> dict:
         env["CONTEXT_CHAIN_RETRIEVAL"] = "off"
     if arm == "retrieval":
         env["CONTEXT_CHAIN_INSTRUCTIONS"] = "off"
+    if arm == "v02":  # v0.2 behaviour: verbatim snippets, k=5, 6000-char budget
+        env.update(CONTEXT_CHAIN_RECALL="verbatim", CONTEXT_CHAIN_K="5", CONTEXT_CHAIN_BUDGET="6000")
     return env
 
 
@@ -252,6 +255,7 @@ def run_one(arm: str, compactions: int, filler: int, model: str, budget: float, 
         "hook_ms": sorted(ups),
         "injected_instructions": sum(m.get("instructions", 0) for m in metrics if m["event"] == "UserPromptSubmit"),
         "injected_recalls": sum(m.get("recalled", 0) for m in metrics if m["event"] == "UserPromptSubmit"),
+        "injected_chars": sum(m.get("chars", 0) for m in metrics),
         "errors": (cc_home / "errors.log").read_text() if (cc_home / "errors.log").exists() else "",
         "ts": time.time(),
     }
@@ -269,12 +273,13 @@ def main() -> int:
     ap.add_argument("--budget", type=float, default=1.0, help="max USD per claude call")
     ap.add_argument("--parallel", type=int, default=3)
     ap.add_argument("--scenario", default="easy", choices=["easy", "hard", "cross"])
+    ap.add_argument("--tag", default="", help="suffix for the results file")
     args = ap.parse_args()
     RESULTS.mkdir(exist_ok=True)
     jobs = [(a, int(c), r) for r in range(args.reps)
             for c in args.compactions.split(",") for a in args.arms.split(",")]
     from concurrent.futures import ThreadPoolExecutor, as_completed
-    out = RESULTS / f"{args.scenario}.jsonl"
+    out = RESULTS / (f"{args.scenario}-{args.tag}.jsonl" if args.tag else f"{args.scenario}.jsonl")
     with ThreadPoolExecutor(args.parallel) as ex:
         futs = {ex.submit(run_one, a, c, args.filler, args.model, args.budget, r, args.scenario): (a, c, r)
                 for a, c, r in jobs}

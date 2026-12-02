@@ -59,6 +59,13 @@ def _distinctive(term: str) -> bool:
 _df_cache: dict = {}
 
 
+def _min_evidence(store: Store) -> float:
+    """IDF needed to count as a match. Lower on tiny stores, where even rare
+    terms can't reach a high IDF."""
+    n = store.db.execute("SELECT COUNT(*) FROM turns").fetchone()[0] or 1
+    return min(MIN_EVIDENCE, 1.5 * math.log(n + 1))
+
+
 def _evidence(store: Store, matched: set[str]) -> float:
     """Relevance gate: summed inverse document frequency of the query terms a
     turn shares with the prompt. Words that appear in most turns ("code",
@@ -100,7 +107,7 @@ def retrieve(
         ).fetchall()
         for rank, r in enumerate(rows):
             matched = qset & set(terms(r["text"]))
-            if _evidence(store, matched) < MIN_EVIDENCE:
+            if _evidence(store, matched) < _min_evidence(store):
                 continue  # relevance gate: one common word is not a match
             h = ranked.setdefault(r["id"], Hit(r["id"], 0.0))
             h.score += 1.0 / (RRF_K + rank + 1)

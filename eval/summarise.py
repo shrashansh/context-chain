@@ -8,10 +8,10 @@ from pathlib import Path
 
 path = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).parent / "results" / "hard.jsonl")
 runs = [json.loads(l) for l in path.read_text().splitlines() if l.strip()]
-ARMS = ["off", "claude_md", "pin_only", "retrieval", "full"]
+ARMS = ["off", "claude_md", "pin_only", "retrieval", "v02", "full"]
 NAMES = {"off": "No plugin", "claude_md": "Rules in CLAUDE.md (upper bound)",
          "pin_only": "context-chain, instructions only", "retrieval": "context-chain, recall only",
-         "full": "context-chain, full"}
+         "v02": "context-chain v0.2 recall (verbatim)", "full": "context-chain, full"}
 probes = list(runs[0]["probes"].keys())
 recall_probes = [p for p in probes if p != "control"]
 
@@ -48,8 +48,8 @@ for p in probes:
     print(f"| {p} | " + " | ".join(row) + " |")
 
 print("\n### Cost and latency\n")
-print("| Setup | Avg cost per run (USD) | Hook p50 ms | Hook p95 ms | Recalled snippets per run |")
-print("|---|---|---|---|---|")
+print("| Setup | Avg cost per run (USD) | Hook p50 ms | Hook p95 ms | Recalled snippets per run | Injected tokens per run |")
+print("|---|---|---|---|---|---|")
 for a in ARMS:
     rs = [r for r in runs if r["arm"] == a]
     if not rs:
@@ -58,4 +58,5 @@ for a in ARMS:
     p50 = f"{statistics.median(ms):.0f}" if ms else "–"
     p95 = f"{ms[int(0.95 * (len(ms) - 1))]:.0f}" if ms else "–"
     rec = statistics.mean(r["injected_recalls"] for r in rs)
-    print(f"| {NAMES[a]} | {statistics.mean(r['cost_usd'] for r in rs):.3f} | {p50} | {p95} | {rec:.1f} |")
+    tok = statistics.mean(r.get("injected_chars", 0) for r in rs) / 4
+    print(f"| {NAMES[a]} | {statistics.mean(r['cost_usd'] for r in rs):.3f} | {p50} | {p95} | {rec:.1f} | {tok:.0f} |")

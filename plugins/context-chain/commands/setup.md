@@ -1,5 +1,5 @@
 ---
-description: Install or repair semantic search (private venv + fastembed + local model). Normally runs automatically.
+description: One-time, opt-in install of local semantic search (private venv + fastembed + ~30 MB model, about 200 MB on disk)
 allowed-tools: Bash(python3:*)
 ---
 !`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/cc.py" setup 2>&1 | tail -5`

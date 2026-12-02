@@ -14,7 +14,8 @@ if it fails, the plugin keeps working in keyword mode. A failed setup is
 retried with backoff (1h, 6h, 24h), then left alone; `cc.py setup` retries
 on demand.
 
-Opt out with CONTEXT_CHAIN_AUTO_SETUP=off or CONTEXT_CHAIN_EMBED=off.
+Since v0.3 this runs only when the user asks (/context-chain:setup), or in
+the background if CONTEXT_CHAIN_AUTO_SETUP=on.
 """
 from __future__ import annotations
 
@@ -63,7 +64,10 @@ def env_python() -> tuple[str, dict] | None:
 
 
 def auto_enabled() -> bool:
-    return (os.environ.get("CONTEXT_CHAIN_AUTO_SETUP", "on").lower() != "off"
+    # Off by default: installing packages from a hook is something the user
+    # should choose (and plugin directories review it). /context-chain:setup
+    # does it on demand; CONTEXT_CHAIN_AUTO_SETUP=on restores background setup.
+    return (os.environ.get("CONTEXT_CHAIN_AUTO_SETUP", "off").lower() == "on"
             and os.environ.get("CONTEXT_CHAIN_EMBED", "auto").lower() != "off")
 
 
@@ -163,7 +167,7 @@ def run(model: str | None = None) -> dict:
 def describe() -> str:
     st = read_state()
     s = st.get("status")
-    if not auto_enabled():
+    if os.environ.get("CONTEXT_CHAIN_EMBED", "auto").lower() == "off":
         return "off (keyword search only)"
     if s == "ready":
         return f"on ({st.get('model')})"
@@ -172,4 +176,7 @@ def describe() -> str:
     if s == "failed":
         return (f"setup failed: {st.get('error')}. Keyword search is in use. "
                 "Run /context-chain:setup to retry; details in ~/.context-chain/setup.log")
-    return "not set up yet (starts automatically at the next session start)"
+    if auto_enabled():
+        return "not set up yet (starts automatically at the next session start)"
+    return ("off: keyword search in use. Run /context-chain:setup once to install it "
+            "(private venv + fastembed + ~30 MB model, about 200 MB on disk)")
