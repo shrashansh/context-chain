@@ -1,0 +1,13 @@
+{
+  "name": "context-chain",
+  "owner": { "name": "Shrashansh" },
+  "metadata": { "description": "Local memory plugins for Claude Code" },
+  "plugins": [
+    {
+      "name": "context-chain",
+      "source": "./plugins/context-chain",
+      "description": "Instructions and decisions you give in chat survive compaction. Local SQLite, no LLM calls.",
+      "version": "0.1.0"
+    }
+  ]
+}
