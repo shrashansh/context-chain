@@ -40,9 +40,23 @@ def model_name() -> str:
     return os.environ.get("CONTEXT_CHAIN_EMBED_MODEL", DEFAULT_MODEL)
 
 
+def _tag() -> str:
+    return hashlib.sha1(model_name().encode()).hexdigest()[:8]
+
+
 def sock_path() -> Path:
-    tag = hashlib.sha1(model_name().encode()).hexdigest()[:8]
-    return home() / f"embed-{tag}.sock"
+    return home() / f"embed-{_tag()}.sock"
+
+
+def lock_path() -> Path:
+    return home() / f"embed-{_tag()}.spawn"
+
+
+def _clear_lock() -> None:
+    try:
+        lock_path().unlink()
+    except OSError:
+        pass
 
 
 # ---- embedders ------------------------------------------------------------
@@ -86,6 +100,10 @@ def available() -> bool:
         return False
     if model_name() == "hash":
         return True
+    from . import setup
+
+    if setup.env_python() is not None:
+        return True
     try:
         import importlib.util
 
@@ -99,7 +117,16 @@ def available() -> bool:
 def serve() -> None:
     """Run the embedding daemon in the foreground."""
     path = sock_path()
-    emb = load_embedder(model_name())
+    fail = home() / f"embed-{_tag()}.failed"
+    try:
+        emb = load_embedder(model_name())
+    except Exception:
+        fail.touch()  # back off: don't retry on every prompt
+        raise
+    finally:
+        _clear_lock()
+    if fail.exists():
+        fail.unlink()
     if path.exists():
         path.unlink()
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -138,22 +165,33 @@ def serve() -> None:
 
 
 def _spawn() -> None:
-    lock = home() / "embed.spawn"
+    lock = lock_path()
+    fail = home() / f"embed-{_tag()}.failed"
     try:
+        if fail.exists() and time.time() - fail.stat().st_mtime < 3600:
+            return  # the model failed to load recently; keyword search until then
         if lock.exists() and time.time() - lock.stat().st_mtime < 120:
             return  # a spawn is already in progress (model may be downloading)
         lock.touch()
     except OSError:
         return
+    from . import setup
+
     script = Path(__file__).resolve().parent.parent / "scripts" / "cc.py"
+    env = os.environ.copy()
+    python = sys.executable
+    ready = setup.env_python()
+    if ready is not None:
+        python, extra = ready  # the private venv created by auto-setup
+        env.update(extra)
     log = open(home() / "embed.log", "ab")
     subprocess.Popen(
-        [sys.executable, str(script), "daemon"],
+        [python, str(script), "daemon"],
         stdin=subprocess.DEVNULL,
         stdout=log,
         stderr=log,
         start_new_session=True,
-        env=os.environ.copy(),
+        env=env,
     )
 
 
@@ -177,10 +215,6 @@ def embed(texts: list[str], deadline: float | None = None, spawn: bool = True):
             buf += chunk
         s.close()
         resp = json.loads(buf)
-        try:
-            (home() / "embed.spawn").unlink()
-        except OSError:
-            pass
         return resp.get("vectors")
     except (OSError, ValueError):
         if spawn:

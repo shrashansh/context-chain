@@ -7,6 +7,7 @@
   cc.py promote ID            move an instruction into ./CLAUDE.md
   cc.py show                  list instructions, threads and stats
   cc.py search QUERY          search everything stored for this project
+  cc.py setup                 install semantic search now (normally automatic)
   cc.py daemon                run the embedding daemon (normally auto-started)
 """
 from __future__ import annotations
@@ -17,7 +18,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from context_chain import embed, hooks, instructions as I  # noqa: E402
+from context_chain import embed, hooks, instructions as I, setup  # noqa: E402
 from context_chain.store import Store, home  # noqa: E402
 from context_chain.text import snippet, terms  # noqa: E402
 
@@ -98,8 +99,8 @@ def cmd_show(_: list[str]) -> int:
         print(f"  {th['label']}  ({th['n']} turns)")
     st = store.stats()
     print(f"\nStored: {st['turns']} turns in {st['sessions']} sessions, "
-          f"{st['embedded']} embedded. Embeddings: "
-          f"{'on (' + embed.model_name() + ')' if embed.available() else 'off, keyword search only'}.")
+          f"{st['embedded']} embedded.")
+    print(f"Semantic search: {setup.describe()}")
     print(f"Database: {store.path}")
     return 0
 
@@ -128,6 +129,9 @@ def main(argv: list[str]) -> int:
     cmd, rest = argv[0], argv[1:]
     if cmd == "hook":
         return run_hook(rest[0])
+    if cmd == "setup":
+        st = setup.run()
+        return 0 if st.get("status") == "ready" else 1
     if cmd == "daemon":
         embed.serve()
         return 0

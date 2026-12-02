@@ -1,6 +1,6 @@
 {
   "name": "context-chain",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local, LLM-free memory for Claude Code. Instructions and decisions you give in chat survive compaction: a SQLite chain of every turn, a supersession-aware instruction store, and relevance-gated recall on each prompt.",
   "author": { "name": "Shrashansh" },
   "keywords": ["memory", "context", "compaction", "instructions", "sqlite", "retrieval"]

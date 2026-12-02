@@ -266,6 +266,8 @@ def session_start(data: dict) -> str | None:
         else:
             store.session(sid)
         if source in ("startup", "clear", "resume"):
+            from . import setup
+            setup.start_background()  # first run: install fastembed + model, off the hot path
             embed.embed(["warm up"], deadline=0.05)  # start the daemon early
         s = store.session(sid)
         items = [i for i in _instructions(store, gstore)

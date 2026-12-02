@@ -7,7 +7,7 @@
       "name": "context-chain",
       "source": "./plugins/context-chain",
       "description": "Instructions and decisions you give in chat survive compaction. Local SQLite, no LLM calls.",
-      "version": "0.1.0"
+      "version": "0.2.0"
     }
   ]
 }

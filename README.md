@@ -7,7 +7,9 @@
 /plugin install context-chain@context-chain
 ```
 
-Requires Python 3.9+ (standard library only). Optional: `pip install fastembed` for semantic search.
+That's all. You need Python 3.9+ on your PATH, and nothing else.
+
+**It sets itself up.** On the first session after install, context-chain creates a private virtualenv in `~/.context-chain/venv`, installs `fastembed` into it, downloads a small local embedding model (about 30 MB), checks it works, and switches on semantic search. All of that happens in the background, usually in a minute or two, so your session never waits on it. Until it finishes, and permanently if anything fails (no network, no `venv` module, a blocked model host), the plugin keeps working with keyword search. Failed setups retry after 1 h, 6 h and 24 h, then stop. `/context-chain:setup` retries on demand, and `/context-chain:chain` shows the status. The venv takes about 200 MB on disk. Opt out with `CONTEXT_CHAIN_AUTO_SETUP=off`.
 
 ## What it does
 
@@ -47,8 +49,9 @@ Data lives in `~/.context-chain/` (one SQLite file per project plus `global.db`)
 | `/context-chain:promote <#id>` | Move a rule into `./CLAUDE.md` |
 | `/context-chain:chain` | Show stored rules, threads and stats |
 | `/context-chain:recall <query>` | Search everything stored for this project |
+| `/context-chain:setup` | Install or repair semantic search now (normally automatic) |
 
-Settings (environment variables): `CONTEXT_CHAIN=off`, `CONTEXT_CHAIN_EMBED=off|auto`, `CONTEXT_CHAIN_EMBED_MODEL` (default `BAAI/bge-small-en-v1.5`), `CONTEXT_CHAIN_K` (default 5), `CONTEXT_CHAIN_BUDGET` (characters, default 6000), `CONTEXT_CHAIN_HOME`.
+Settings (environment variables): `CONTEXT_CHAIN=off`, `CONTEXT_CHAIN_AUTO_SETUP=off`, `CONTEXT_CHAIN_EMBED=off|auto`, `CONTEXT_CHAIN_EMBED_MODEL` (default `BAAI/bge-small-en-v1.5`), `CONTEXT_CHAIN_K` (default 5), `CONTEXT_CHAIN_BUDGET` (characters, default 6000), `CONTEXT_CHAIN_HOME`.
 
 ## Results
 
@@ -80,7 +83,7 @@ Cost overhead is negligible (±5% per run), since only relevant context is injec
 
 - Instruction detection is rule-based. It catches "always / never / from now on / use X instead" phrasing and misses rules stated as plain facts. `/context-chain:pin` covers the gaps.
 - Recall can't make Claude follow a rule that is already in context and being ignored.
-- Semantic search needs `fastembed` and a one-time model download of about 30 MB. The benchmark above ran in keyword mode.
+- The benchmark above ran in keyword mode. Auto-setup was tested end to end (venv, fastembed install, daemon running from the venv, semantic recall across sessions) with a built-in test embedder. The real model download couldn't be exercised in the test sandbox because it blocks huggingface.co. In that case setup failed cleanly and stayed in keyword mode, which is what it's designed to do.
 - The results are small (2 to 9 runs per cell, one model) and should be read as directional.
 
 ## Development
