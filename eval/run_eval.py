@@ -32,6 +32,8 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 HERE = Path(__file__).resolve().parent
 PLUGIN = HERE.parent / "plugins" / "context-chain"
 RESULTS = HERE / "results"
@@ -195,28 +197,47 @@ class Session:
         return d.get("result") or ""
 
 
-def run_one(arm: str, compactions: int, filler: int, model: str, budget: float, rep: int) -> dict:
+def run_one(arm: str, compactions: int, filler: int, model: str, budget: float, rep: int,
+            scenario: str = "easy") -> dict:
     tmp = Path(tempfile.mkdtemp(prefix=f"ccval-{arm}-"))
     cwd, home, cc_home = tmp / "proj", tmp / "home", tmp / "cc"
     for p in (cwd, home, cc_home):
         p.mkdir(parents=True)
     (cwd / "README.md").write_text("# demo-app\nA small web app used for the benchmark.\n")
     subprocess.run(["git", "init", "-q"], cwd=cwd)
+    if scenario in ("hard", "cross"):
+        import hard
+        script, claude_md, probes, suffix = hard.SCRIPT, hard.CLAUDE_MD, hard.PROBES, hard.FILLER_SUFFIX
+        plant_filler = 3
+    else:
+        script, claude_md, probes, suffix = PLANT, CLAUDE_MD, PROBES, ""
+        plant_filler = 0
     if arm == "claude_md":
-        (cwd / "CLAUDE.md").write_text(CLAUDE_MD)
+        (cwd / "CLAUDE.md").write_text(claude_md)
     env = clean_env(arm, str(home), str(cc_home))
     s = Session(arm, str(cwd), env, model, budget)
     t0 = time.time()
-    for p in PLANT:
-        s.send(p + " Just acknowledge briefly.")
     fi = 0
-    for c in range(compactions):
-        for _ in range(filler):
-            s.send(FILLER[fi % len(FILLER)])
+
+    def fill(n):
+        nonlocal fi
+        for _ in range(n):
+            s.send(FILLER[fi % len(FILLER)] + suffix)
             fi += 1
-        s.send("/compact")
+
+    for p in script:
+        if p == "~":
+            fill(plant_filler)
+        else:
+            s.send(p + " Just acknowledge briefly.")
+    if scenario == "cross":
+        s.sid = None  # brand-new session in the same project: nothing carried over by Claude Code
+    else:
+        for c in range(compactions):
+            fill(filler)
+            s.send("/compact")
     results = {}
-    for name, prompt, check in PROBES:
+    for name, prompt, check in probes:
         ans = s.send(prompt)
         results[name] = {"pass": bool(check(ans)), "answer": ans[:400]}
     metrics = []
@@ -225,7 +246,7 @@ def run_one(arm: str, compactions: int, filler: int, model: str, budget: float, 
         metrics = [json.loads(l) for l in mf.read_text().splitlines() if l.strip()]
     ups = [m["ms"] for m in metrics if m["event"] == "UserPromptSubmit"]
     rec = {
-        "arm": arm, "compactions": compactions, "filler": filler, "rep": rep, "model": model,
+        "scenario": scenario, "arm": arm, "compactions": compactions, "filler": filler, "rep": rep, "model": model,
         "probes": results, "cost_usd": round(s.cost, 4), "turns": s.turns,
         "seconds": round(time.time() - t0, 1),
         "hook_ms": sorted(ups),
@@ -247,14 +268,15 @@ def main() -> int:
     ap.add_argument("--model", default="haiku")
     ap.add_argument("--budget", type=float, default=1.0, help="max USD per claude call")
     ap.add_argument("--parallel", type=int, default=3)
+    ap.add_argument("--scenario", default="easy", choices=["easy", "hard", "cross"])
     args = ap.parse_args()
     RESULTS.mkdir(exist_ok=True)
     jobs = [(a, int(c), r) for r in range(args.reps)
             for c in args.compactions.split(",") for a in args.arms.split(",")]
     from concurrent.futures import ThreadPoolExecutor, as_completed
-    out = RESULTS / "runs.jsonl"
+    out = RESULTS / f"{args.scenario}.jsonl"
     with ThreadPoolExecutor(args.parallel) as ex:
-        futs = {ex.submit(run_one, a, c, args.filler, args.model, args.budget, r): (a, c, r)
+        futs = {ex.submit(run_one, a, c, args.filler, args.model, args.budget, r, args.scenario): (a, c, r)
                 for a, c, r in jobs}
         for f in as_completed(futs):
             a, c, r = futs[f]

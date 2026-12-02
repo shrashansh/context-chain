@@ -27,6 +27,7 @@ RECENCY_TURNS = 200.0
 OTHER_SESSION_FACTOR = 0.8
 MMR_LAMBDA = 0.7
 DENSE_GATE = 0.45
+MIN_EVIDENCE = 3.0      # summed IDF of matched terms needed to count as a match
 
 
 @dataclass
@@ -55,6 +56,27 @@ def _distinctive(term: str) -> bool:
     return any(c in term for c in "._/-") or any(c.isdigit() for c in term) or len(term) >= 9
 
 
+_df_cache: dict = {}
+
+
+def _evidence(store: Store, matched: set[str]) -> float:
+    """Relevance gate: summed inverse document frequency of the query terms a
+    turn shares with the prompt. Words that appear in most turns ("code",
+    "example") add almost nothing; rare identifiers add a lot."""
+    n = store.db.execute("SELECT COUNT(*) FROM turns").fetchone()[0] or 1
+    total = 0.0
+    for t in matched:
+        key = (store.path, t, n)
+        if key not in _df_cache:
+            _df_cache[key] = store.db.execute(
+                "SELECT COUNT(*) FROM turns_fts WHERE turns_fts MATCH ?", ('"' + t.replace('"', "") + '"',)
+            ).fetchone()[0]
+        df = max(_df_cache[key], 1)
+        idf = math.log((n + 1) / df)
+        total += idf * (1.5 if _distinctive(t) else 1.0)
+    return total
+
+
 def retrieve(
     store: Store,
     session_id: str,
@@ -78,8 +100,7 @@ def retrieve(
         ).fetchall()
         for rank, r in enumerate(rows):
             matched = qset & set(terms(r["text"]))
-            strong = len(matched) >= 2 or any(_distinctive(m) for m in matched)
-            if not strong:
+            if _evidence(store, matched) < MIN_EVIDENCE:
                 continue  # relevance gate: one common word is not a match
             h = ranked.setdefault(r["id"], Hit(r["id"], 0.0))
             h.score += 1.0 / (RRF_K + rank + 1)

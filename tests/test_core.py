@@ -96,6 +96,15 @@ class TestHooks(Base):
         ctx2 = self.say("s1", "the staging database migration failed, retry it")
         self.assertNotIn("turn 1 ·", ctx2)
 
+    def test_generic_prompt_recalls_nothing(self):
+        sfx = " Give a thorough answer with a short code example for the docs."
+        for topic in ["generators", "deques", "connection pooling", "race conditions",
+                      "reverse proxies", "lock files", "memoisation", "indexes"]:
+            self.say("s1", "Explain " + topic + "." + sfx, "Here is an example with code for the docs.")
+        self.compact("s1")
+        ctx = self.say("s1", "Explain python decorators." + sfx)
+        self.assertNotIn("Recalled", ctx)
+
     def test_turns_in_context_are_not_recalled(self):
         self.say("s1", "The staging database runs on port 5433.")
         ctx = self.say("s1", "connect to the staging database")
